@@ -16,6 +16,9 @@
           <el-radio-button label="project">项目</el-radio-button>
           <el-radio-button label="achievement">成果</el-radio-button>
         </el-radio-group>
+        <el-button size="small" type="success" :disabled="!selectedIds.length" @click="batchConfirm">
+          批量确认{{ selectedIds.length ? `（${selectedIds.length}）` : '' }}
+        </el-button>
         <el-button size="small" type="danger" :disabled="!selectedIds.length" @click="batchRemove">
           批量删除{{ selectedIds.length ? `（${selectedIds.length}）` : '' }}
         </el-button>
@@ -32,7 +35,7 @@
     />
 
     <div class="ability-list">
-      <div v-for="a in filtered" :key="a.id" class="ability-card">
+      <div v-for="a in filtered" :key="a.id" class="ability-card" :class="a.confirmed ? 'is-confirmed' : 'is-pending'">
         <el-checkbox
           class="ability-check"
           :model-value="selectedIds.includes(a.id)"
@@ -114,6 +117,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { marked } from 'marked'
 import {
+  batchConfirmAbilities,
   batchDeleteAbilities,
   deleteAbility,
   generateResumeSkills,
@@ -185,6 +189,18 @@ async function batchRemove() {
   try {
     await batchDeleteAbilities(selectedIds.value)
     ElMessage.success('已删除')
+    selectedIds.value = []
+    await load()
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function batchConfirm() {
+  if (!selectedIds.value.length) return
+  try {
+    await batchConfirmAbilities(selectedIds.value, true)
+    ElMessage.success(`已确认 ${selectedIds.value.length} 条能力`)
     selectedIds.value = []
     await load()
   } catch (e) {
@@ -325,6 +341,15 @@ onMounted(load)
   border: 1px solid #e4e7ed;
   border-radius: 6px;
   padding: 12px 16px;
+  transition: background 0.2s, border-color 0.2s;
+}
+.ability-card.is-pending {
+  background: #fdf6ec;
+  border-color: #faecd8;
+}
+.ability-card.is-confirmed {
+  background: #f0f9eb;
+  border-color: #e1f3d8;
 }
 .ability-check {
   flex-shrink: 0;

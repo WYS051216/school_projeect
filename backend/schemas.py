@@ -83,6 +83,11 @@ class AbilityBatchDelete(BaseModel):
     ids: List[int]  # 批量删除的能力 id 列表
 
 
+class AbilityBatchConfirm(BaseModel):
+    ids: List[int]  # 批量确认/取消确认的能力 id 列表
+    confirmed: bool = True  # True=确认，False=取消确认
+
+
 class GenerateResumeSkillsRequest(BaseModel):
     ability_ids: List[int]  # 用户勾选的能力 id 列表
     target_position: str  # 目标岗位，如「C++ 后端开发工程师」
@@ -95,6 +100,33 @@ class AbilityOut(BaseModel):
     description: str
     source: Optional[str]
     confirmed: bool
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+# ---------- 学习任务 ----------
+class StudyTaskCreate(BaseModel):
+    title: str  # 任务名称
+    requirement: Optional[str] = None  # 对应差距项（JD 要求）
+    output: Optional[str] = None  # 预期产出
+    done: bool = False  # 是否完成
+
+
+class StudyTaskUpdate(BaseModel):
+    title: Optional[str] = None
+    requirement: Optional[str] = None
+    output: Optional[str] = None
+    done: Optional[bool] = None
+
+
+class StudyTaskOut(BaseModel):
+    id: int
+    title: str
+    requirement: Optional[str]
+    output: Optional[str]
+    done: bool
     created_at: datetime
 
     class Config:

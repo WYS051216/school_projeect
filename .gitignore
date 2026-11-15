@@ -11,3 +11,8 @@ frontend/dist/
 # 临时文件
 *.tmp
 ~$*.docx
+
+# 报告与文档（作业提交用，不纳入版本库）
+report_assets/
+*.docx
+*.pdf

@@ -4,13 +4,35 @@
       <div class="brand">
         <span class="logo">职迹</span>
       </div>
+      <div class="header-search">
+        <el-autocomplete
+          v-model="searchKeyword"
+          placeholder="搜索笔记 / 文档内容…"
+          :fetch-suggestions="querySearch"
+          :trigger-on-focus="false"
+          clearable
+          size="small"
+          @select="onSearchSelect"
+        >
+          <template #default="{ item }">
+            <div class="search-item">
+              <div class="search-item-title">{{ item.title }}</div>
+              <div class="search-item-sub">{{ item.folder_name }}<span v-if="item.snippet"> · {{ item.snippet }}</span></div>
+            </div>
+          </template>
+        </el-autocomplete>
+      </div>
       <div class="nav">
         <el-button :type="view === 'materials' ? 'primary' : 'default'" size="small" @click="view = 'materials'">材料管理</el-button>
         <el-button :type="view === 'abilities' ? 'primary' : 'default'" size="small" @click="view = 'abilities'">能力证据</el-button>
+        <el-button :type="view === 'gap' ? 'primary' : 'default'" size="small" @click="view = 'gap'">岗位分析</el-button>
+        <el-button :type="view === 'plan' ? 'primary' : 'default'" size="small" @click="view = 'plan'">学习计划</el-button>
       </div>
     </header>
 
     <AbilitiesView v-if="view === 'abilities'" />
+    <GapAnalysisView v-else-if="view === 'gap'" />
+    <StudyPlanView v-else-if="view === 'plan'" />
 
     <div v-else class="layout">
       <aside class="sidebar">
@@ -111,7 +133,29 @@
               <div v-show="mode === 'preview'" class="md-preview" v-html="rendered"></div>
             </div>
           </template>
-          <el-empty v-else description="点击左侧文档查看内容" style="margin-top: 120px" />
+          <div v-else class="welcome-panel">
+            <template v-if="currentFolder">
+              <div class="welcome-folder">{{ currentFolder.name }}</div>
+              <div class="stat-cards">
+                <div class="stat-card">
+                  <div class="stat-num">{{ documents.length }}</div>
+                  <div class="stat-label">文档</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-num">{{ subFolderCount }}</div>
+                  <div class="stat-label">子文件夹</div>
+                </div>
+              </div>
+            </template>
+            <div v-else class="welcome-title">欢迎使用职迹</div>
+            <div class="welcome-steps">
+              <el-steps :active="currentFolder ? 1 : 0" align-center finish-status="success">
+                <el-step title="导入材料" description="上传笔记 / 项目文件夹" />
+                <el-step title="提炼证据" description="AI 抽取能力证据" />
+                <el-step title="岗位分析" description="对标岗位找差距" />
+              </el-steps>
+            </div>
+          </div>
         </section>
       </main>
     </div>
@@ -137,6 +181,8 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { marked } from 'marked'
 import AbilitiesView from './AbilitiesView.vue'
+import GapAnalysisView from './GapAnalysisView.vue'
+import StudyPlanView from './StudyPlanView.vue'
 import {
   createDocument,
   createFolder,
@@ -148,6 +194,7 @@ import {
   listDocuments,
   listFolders,
   renameFolder as renameFolderApi,
+  searchDocuments,
   updateDocument,
   uploadFolder,
 } from './api'
@@ -170,9 +217,15 @@ const menuRef = ref(null)
 const view = ref('materials')
 const selectedDocIds = ref([])
 const extracting = ref(false)
+const searchKeyword = ref('')
 
 const tree = computed(() => buildTree(folders.value))
 const rendered = computed(() => marked.parse(docContent.value || ''))
+const subFolderCount = computed(() =>
+  currentFolder.value
+    ? folders.value.filter((f) => f.parent_id === currentFolder.value.id).length
+    : 0,
+)
 
 function buildTree(list) {
   const map = {}
@@ -213,6 +266,43 @@ async function openDoc(d) {
   docTitle.value = full.title
   docContent.value = full.content
   mode.value = 'preview'
+}
+
+async function querySearch(q, cb) {
+  if (!q.trim()) {
+    cb([])
+    return
+  }
+  try {
+    const results = await searchDocuments(q)
+    cb(
+      results.map((r) => ({
+        value: r.title,
+        title: r.title,
+        folder_name: r.folder_name,
+        snippet: r.snippet,
+        folderId: r.folder_id,
+        kind: r.kind,
+        docId: r.id,
+      })),
+    )
+  } catch {
+    cb([])
+  }
+}
+
+async function onSearchSelect(item) {
+  searchKeyword.value = ''
+  view.value = 'materials'
+  kind.value = item.kind
+  await nextTick()
+  await loadFolders()
+  const folder = folders.value.find((f) => f.id === item.folderId)
+  if (!folder) return
+  currentFolder.value = folder
+  currentDoc.value = null
+  await loadDocuments(folder.id)
+  await openDoc({ id: item.docId })
 }
 
 const allSelected = computed(() => {
@@ -515,6 +605,21 @@ body {
 .ctx-item.danger {
   color: #f56c6c;
 }
+.search-item {
+  padding: 2px 0;
+  line-height: 1.5;
+}
+.search-item-title {
+  font-size: 13px;
+  color: #303133;
+}
+.search-item-sub {
+  font-size: 12px;
+  color: #909399;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 </style>
 
 <style scoped>
@@ -527,7 +632,7 @@ body {
 .app-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 16px;
   padding: 0 20px;
   height: 56px;
   background: #fff;
@@ -537,15 +642,25 @@ body {
   display: flex;
   align-items: baseline;
   gap: 12px;
+  flex-shrink: 0;
 }
 .logo {
   font-size: 22px;
   font-weight: 700;
   color: #409eff;
 }
+.header-search {
+  flex: 1;
+  max-width: 480px;
+  margin: 0 auto;
+}
+.header-search :deep(.el-autocomplete) {
+  width: 100%;
+}
 .nav {
   display: flex;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .layout {
@@ -712,5 +827,47 @@ body {
   padding: 20px 28px;
   line-height: 1.7;
   color: #303133;
+}
+
+.welcome-panel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  padding: 24px;
+}
+.welcome-folder,
+.welcome-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: #303133;
+}
+.stat-cards {
+  display: flex;
+  gap: 16px;
+}
+.stat-card {
+  min-width: 120px;
+  padding: 16px 20px;
+  background: #f7f8fa;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  text-align: center;
+}
+.stat-num {
+  font-size: 26px;
+  font-weight: 700;
+  color: #409eff;
+}
+.stat-label {
+  font-size: 13px;
+  color: #909399;
+  margin-top: 4px;
+}
+.welcome-steps {
+  width: 100%;
+  max-width: 560px;
 }
 </style>

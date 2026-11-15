@@ -46,3 +46,16 @@ class Ability(Base):
     source = Column(String(200), nullable=True)  # 来源文档标题（可追溯）
     confirmed = Column(Boolean, nullable=False, default=False)  # 用户是否确认
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class StudyTask(Base):
+    """学习任务：差距分析后生成的阶段性学习计划中的单个任务，可长期追踪。"""
+
+    __tablename__ = "study_tasks"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(200), nullable=False)  # 任务名称
+    requirement = Column(Text, nullable=True)  # 对应差距项（JD 要求）
+    output = Column(Text, nullable=True)  # 预期产出（学习笔记 / Demo 代码等）
+    done = Column(Boolean, nullable=False, default=False)  # 是否完成
+    created_at = Column(DateTime, default=datetime.utcnow)  # 创建时间

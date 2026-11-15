@@ -7,12 +7,14 @@ from typing import List, Optional
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from database import Base, SessionLocal, engine, get_db
 from ai import extract_abilities, generate_resume_skills
-from models import Ability, Document, Folder
+from models import Ability, Document, Folder, StudyTask
 from schemas import (
+    AbilityBatchConfirm,
     AbilityBatchDelete,
     AbilityOut,
     AbilityUpdate,
@@ -25,6 +27,9 @@ from schemas import (
     FolderOut,
     FolderUpdate,
     GenerateResumeSkillsRequest,
+    StudyTaskCreate,
+    StudyTaskOut,
+    StudyTaskUpdate,
     UploadFolderRequest,
 )
 
@@ -172,6 +177,44 @@ def delete_document(doc_id: int, db: Session = Depends(get_db)):
     return None
 
 
+# ---------- 全局搜索 ----------
+@app.get("/api/search")
+def search_documents(q: str = "", db: Session = Depends(get_db)):
+    """按标题或正文关键词搜索文档，返回文档及其所属文件夹信息。"""
+    q = q.strip()
+    if not q:
+        return []
+    like = f"%{q}%"
+    rows = (
+        db.query(Document, Folder)
+        .join(Folder, Document.folder_id == Folder.id)
+        .filter(or_(Document.title.ilike(like), Document.content.ilike(like)))
+        .order_by(Document.id.desc())
+        .limit(20)
+        .all()
+    )
+    results = []
+    for doc, folder in rows:
+        content = doc.content or ""
+        idx = content.lower().find(q.lower())
+        if idx < 0:
+            snippet = content[:60]
+        else:
+            start = max(0, idx - 20)
+            snippet = content[start : start + 80]
+        results.append(
+            {
+                "id": doc.id,
+                "title": doc.title,
+                "folder_id": folder.id,
+                "folder_name": folder.name,
+                "kind": folder.kind,
+                "snippet": snippet,
+            }
+        )
+    return results
+
+
 # ---------- 上传整个文件夹 ----------
 @app.post("/api/upload-folder")
 def upload_folder(payload: UploadFolderRequest, db: Session = Depends(get_db)):
@@ -311,6 +354,17 @@ def batch_delete_abilities(payload: AbilityBatchDelete, db: Session = Depends(ge
     return None
 
 
+@app.post("/api/abilities/batch-confirm", status_code=204)
+def batch_confirm_abilities(payload: AbilityBatchConfirm, db: Session = Depends(get_db)):
+    if not payload.ids:
+        raise HTTPException(status_code=400, detail="未选择任何能力")
+    db.query(Ability).filter(Ability.id.in_(payload.ids)).update(
+        {Ability.confirmed: payload.confirmed}, synchronize_session=False
+    )
+    db.commit()
+    return None
+
+
 # ---------- 写进简历：专业技能栏目 ----------
 @app.post("/api/generate-resume-skills")
 def generate_resume_skills_endpoint(payload: GenerateResumeSkillsRequest, db: Session = Depends(get_db)):
@@ -336,3 +390,47 @@ def generate_resume_skills_endpoint(payload: GenerateResumeSkillsRequest, db: Se
         raise HTTPException(status_code=502, detail=str(e))
 
     return {"content": content, "target_position": target}
+
+
+# ---------- 学习任务 ----------
+@app.post("/api/tasks", response_model=List[StudyTaskOut], status_code=201)
+def create_tasks(payload: List[StudyTaskCreate], db: Session = Depends(get_db)):
+    """批量保存学习任务（任务名 / 对应差距项 / 预期产出 / 完成状态）。"""
+    if not payload:
+        raise HTTPException(status_code=400, detail="任务列表为空")
+    tasks = [StudyTask(**item.model_dump()) for item in payload]
+    db.add_all(tasks)
+    db.commit()
+    for t in tasks:
+        db.refresh(t)
+    return tasks
+
+
+@app.get("/api/tasks", response_model=List[StudyTaskOut])
+def list_tasks(db: Session = Depends(get_db)):
+    """查询当前用户所有已保存的学习任务。"""
+    return db.query(StudyTask).order_by(StudyTask.id.desc()).all()
+
+
+@app.put("/api/tasks/{task_id}", response_model=StudyTaskOut)
+def update_task(task_id: int, payload: StudyTaskUpdate, db: Session = Depends(get_db)):
+    """更新单个任务（主要用于勾选/取消勾选完成状态）。"""
+    task = db.get(StudyTask, task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(task, key, value)
+    db.commit()
+    db.refresh(task)
+    return task
+
+
+@app.delete("/api/tasks/{task_id}", status_code=204)
+def delete_task(task_id: int, db: Session = Depends(get_db)):
+    """删除单个学习任务。"""
+    task = db.get(StudyTask, task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    db.delete(task)
+    db.commit()
+    return None

@@ -28,6 +28,7 @@ export const createDocument = (data) =>
 export const updateDocument = (id, data) =>
   request(`/documents/${id}`, { method: 'PUT', body: JSON.stringify(data) })
 export const deleteDocument = (id) => request(`/documents/${id}`, { method: 'DELETE' })
+export const searchDocuments = (q) => request(`/search?q=${encodeURIComponent(q)}`)
 
 // 上传整个文件夹（kind + 文件列表[{path, content}]）
 export const uploadFolder = (kind, files) =>
@@ -44,8 +45,18 @@ export const updateAbility = (id, data) =>
 export const deleteAbility = (id) => request(`/abilities/${id}`, { method: 'DELETE' })
 export const batchDeleteAbilities = (ids) =>
   request('/abilities/batch-delete', { method: 'POST', body: JSON.stringify({ ids }) })
+export const batchConfirmAbilities = (ids, confirmed = true) =>
+  request('/abilities/batch-confirm', { method: 'POST', body: JSON.stringify({ ids, confirmed }) })
 export const generateResumeSkills = (abilityIds, targetPosition) =>
   request('/generate-resume-skills', {
     method: 'POST',
     body: JSON.stringify({ ability_ids: abilityIds, target_position: targetPosition }),
   })
+
+// 学习任务
+export const saveTasks = (tasks) =>
+  request('/tasks', { method: 'POST', body: JSON.stringify(tasks) })
+export const listTasks = () => request('/tasks')
+export const updateTask = (id, data) =>
+  request(`/tasks/${id}`, { method: 'PUT', body: JSON.stringify(data) })
+export const deleteTask = (id) => request(`/tasks/${id}`, { method: 'DELETE' })
