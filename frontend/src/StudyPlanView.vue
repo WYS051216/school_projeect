@@ -3,7 +3,7 @@
     <div class="plan-toolbar">
       <div class="toolbar-left">
         <span class="title">学习计划</span>
-        <span class="subtitle">长期任务追踪看板，勾选完成状态或删除任务</span>
+        <span class="subtitle">长期任务追踪看板，可管理任务状态、优先级和完成进度</span>
       </div>
       <div class="toolbar-right">
         <span class="progress" v-if="tasks.length">
@@ -27,7 +27,26 @@
           <div class="task-meta"><span class="meta-label">预期产出：</span>{{ t.output }}</div>
         </div>
         <div class="task-actions">
-          <el-tag v-if="t.done" type="success" size="small">已完成</el-tag>
+          <el-select
+            class="task-status-select"
+            :model-value="statusOf(t)"
+            size="small"
+            @change="(value) => setStatus(t, value)"
+          >
+            <el-option label="待开始" value="todo" />
+            <el-option label="进行中" value="doing" />
+            <el-option label="已完成" value="done" />
+          </el-select>
+          <el-select
+            class="task-priority-select"
+            :model-value="t.priority || 'medium'"
+            size="small"
+            @change="(value) => setPriority(t, value)"
+          >
+            <el-option label="高优先级" value="high" />
+            <el-option label="中优先级" value="medium" />
+            <el-option label="低优先级" value="low" />
+          </el-select>
           <el-button size="small" type="danger" @click="remove(t)">删除</el-button>
         </div>
       </div>
@@ -54,11 +73,44 @@ async function load() {
 
 async function setDone(t, val) {
   const prev = t.done
+  const prevStatus = statusOf(t)
   t.done = val
+  t.status = val ? 'done' : 'todo'
   try {
-    await updateTask(t.id, { done: val })
+    const updated = await updateTask(t.id, { done: val })
+    Object.assign(t, updated)
   } catch (e) {
     t.done = prev
+    t.status = prevStatus
+    ElMessage.error(e.message)
+  }
+}
+
+function statusOf(task) {
+  return task.status || (task.done ? 'done' : 'todo')
+}
+
+async function setStatus(task, status) {
+  const previous = { status: statusOf(task), done: task.done }
+  task.status = status
+  task.done = status === 'done'
+  try {
+    const updated = await updateTask(task.id, { status })
+    Object.assign(task, updated)
+  } catch (e) {
+    Object.assign(task, previous)
+    ElMessage.error(e.message)
+  }
+}
+
+async function setPriority(task, priority) {
+  const previous = task.priority
+  task.priority = priority
+  try {
+    const updated = await updateTask(task.id, { priority })
+    Object.assign(task, updated)
+  } catch (e) {
+    task.priority = previous
     ElMessage.error(e.message)
   }
 }
@@ -169,5 +221,11 @@ onMounted(load)
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.task-status-select {
+  width: 92px;
+}
+.task-priority-select {
+  width: 105px;
 }
 </style>

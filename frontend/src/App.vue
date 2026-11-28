@@ -23,31 +23,46 @@
         </el-autocomplete>
       </div>
       <div class="nav">
+        <el-button :type="view === 'dashboard' ? 'primary' : 'default'" size="small" @click="view = 'dashboard'">成长看板</el-button>
         <el-button :type="view === 'materials' ? 'primary' : 'default'" size="small" @click="view = 'materials'">材料管理</el-button>
         <el-button :type="view === 'abilities' ? 'primary' : 'default'" size="small" @click="view = 'abilities'">能力证据</el-button>
         <el-button :type="view === 'gap' ? 'primary' : 'default'" size="small" @click="view = 'gap'">岗位分析</el-button>
         <el-button :type="view === 'plan' ? 'primary' : 'default'" size="small" @click="view = 'plan'">学习计划</el-button>
+        <el-button :type="view === 'interview' ? 'primary' : 'default'" size="small" @click="view = 'interview'">面试自测</el-button>
+        <el-button :type="view === 'ask' ? 'primary' : 'default'" size="small" @click="view = 'ask'">笔记问答</el-button>
+        <el-button :type="view === 'settings' ? 'primary' : 'default'" size="small" @click="view = 'settings'">设置</el-button>
+        <el-button size="small" text @click="helpVisible = true">帮助</el-button>
       </div>
     </header>
 
-    <AbilitiesView v-if="view === 'abilities'" />
+    <DashboardView v-if="view === 'dashboard'" @navigate="view = $event" />
+    <AbilitiesView v-else-if="view === 'abilities'" />
     <GapAnalysisView v-else-if="view === 'gap'" />
     <StudyPlanView v-else-if="view === 'plan'" />
+    <InterviewView v-else-if="view === 'interview'" />
+    <AskView v-else-if="view === 'ask'" />
+    <SettingsView v-else-if="view === 'settings'" />
 
     <div v-else class="layout">
       <aside class="sidebar">
         <el-tabs v-model="kind" class="kind-tabs">
           <el-tab-pane label="笔记" name="note" />
-          <el-tab-pane label="项目经历" name="project" />
+          <el-tab-pane label="成果" name="achievement" />
         </el-tabs>
 
         <div class="sidebar-tools">
-          <el-button type="primary" style="width: 100%" @click="pickFolder">＋ 上传文件夹</el-button>
-          <el-button style="width: 100%" @click="newFolder">＋ 新建文件夹</el-button>
-          <input ref="folderInput" type="file" webkitdirectory style="display: none" @change="onFolderPicked" />
+          <template v-if="kind === 'achievement'">
+            <el-button type="primary" @click="pickImage">＋ 上传图片</el-button>
+            <input ref="imageInput" type="file" accept="image/*" multiple style="display: none" @change="onImagesPicked" />
+          </template>
+          <template v-else>
+            <el-button type="primary" @click="pickFolder">＋ 上传文件夹</el-button>
+            <el-button @click="newFolder">＋ 新建文件夹</el-button>
+            <input ref="folderInput" type="file" webkitdirectory style="display: none" @change="onFolderPicked" />
+          </template>
         </div>
 
-        <div class="tree-wrap">
+        <div v-if="kind !== 'achievement'" class="tree-wrap">
           <el-tree
             :key="treeVersion"
             :data="tree"
@@ -69,6 +84,34 @@
       </aside>
 
       <main class="content" ref="contentRef">
+        <template v-if="kind === 'achievement'">
+          <div class="achievement-view">
+            <div class="achievement-toolbar">
+              <span class="cur-folder">成果</span>
+              <div class="doc-list-actions">
+                <el-button size="small" type="primary" :disabled="!selectedDocIds.length" :loading="extracting" @click="extractSelected">
+                  AI 抽取能力{{ selectedDocIds.length ? `（已选 ${selectedDocIds.length}）` : '' }}
+                </el-button>
+              </div>
+            </div>
+            <div class="achievement-grid">
+              <div v-for="d in documents" :key="d.id" class="achievement-card">
+                <div class="achievement-img-wrap">
+                  <el-image :src="d.content" class="achievement-img" :preview-src-list="[d.content]" fit="cover" preview-teleported />
+                  <el-checkbox
+                    class="achievement-check"
+                    :model-value="selectedDocIds.includes(d.id)"
+                    @change="toggleSelect(d.id)"
+                  />
+                </div>
+                <el-input v-model="d.description" size="small" class="achievement-desc-input" placeholder="描述这个奖项，如：蓝桥杯全国二等奖" @change="saveDesc(d)" />
+                <el-button size="small" type="danger" class="achievement-del" @click="removeDoc(d)">删除</el-button>
+              </div>
+              <el-empty v-if="!documents.length" description="还没有成果，点左侧「上传图片」添加" />
+            </div>
+          </div>
+        </template>
+        <template v-else>
         <section class="doc-list" :style="{ height: docListHeight + 'px' }">
           <div class="doc-list-header">
             <span class="cur-folder">{{ currentFolder ? currentFolder.name : '请选择左侧文件夹' }}</span>
@@ -101,7 +144,10 @@
               @change="toggleSelect(d.id)"
               @click.stop
             />
-            <span class="doc-name" @click="openDoc(d)">{{ d.title }}</span>
+            <span class="doc-name" @click="openDoc(d)">
+              {{ d.title }}
+              <span v-if="d.folder_id && d.folder_id !== currentFolder.id" class="doc-subfolder">（{{ d.folder_name }}）</span>
+            </span>
           </div>
           <el-empty
             v-if="!documents.length"
@@ -116,21 +162,32 @@
           <template v-if="currentDoc">
             <div class="doc-viewer-toolbar">
               <el-input v-model="docTitle" style="width: 320px" />
-              <el-button-group>
+              <el-button-group v-if="currentDoc.doc_type !== 'image'">
                 <el-button :type="mode === 'preview' ? 'primary' : 'default'" @click="mode = 'preview'">预览</el-button>
                 <el-button :type="mode === 'edit' ? 'primary' : 'default'" @click="mode = 'edit'">编辑</el-button>
               </el-button-group>
               <el-button type="primary" :loading="saving" @click="saveDoc">保存</el-button>
             </div>
             <div class="doc-viewer-body">
-              <el-input
-                v-show="mode === 'edit'"
-                v-model="docContent"
-                type="textarea"
-                class="md-input"
-                resize="none"
-              />
-              <div v-show="mode === 'preview'" class="md-preview" v-html="rendered"></div>
+              <template v-if="currentDoc.doc_type === 'image'">
+                <div class="image-viewer">
+                  <img :src="currentDoc.content" class="image-content" alt="图片" />
+                  <div class="image-desc">
+                    <span class="image-desc-label">奖项描述：</span>
+                    <el-input v-model="docDescription" placeholder="描述这个奖项，例如：蓝桥杯全国二等奖" />
+                  </div>
+                </div>
+              </template>
+              <template v-else>
+                <el-input
+                  v-show="mode === 'edit'"
+                  v-model="docContent"
+                  type="textarea"
+                  class="md-input"
+                  resize="none"
+                />
+                <div v-show="mode === 'preview'" class="md-preview" v-html="rendered"></div>
+              </template>
             </div>
           </template>
           <div v-else class="welcome-panel">
@@ -157,9 +214,49 @@
             </div>
           </div>
         </section>
+        </template>
       </main>
     </div>
   </div>
+
+  <el-dialog v-model="helpVisible" title="使用指引" width="620px">
+    <div class="help-body">
+      <div class="help-item">
+        <div class="help-step">1</div>
+        <div>
+          <div class="help-title">导入材料</div>
+          <div class="help-desc">在「材料管理」上传笔记文件夹；证书等奖项在「成果」分区上传图片并填写描述。</div>
+        </div>
+      </div>
+      <div class="help-item">
+        <div class="help-step">2</div>
+        <div>
+          <div class="help-title">确认能力证据</div>
+          <div class="help-desc">
+            勾选文档后点「AI 抽取能力」，到「能力证据」页核对、修改并确认。项目经历可直接「手动添加」，
+            不必调用 AI。
+          </div>
+        </div>
+      </div>
+      <div class="help-item">
+        <div class="help-step">3</div>
+        <div>
+          <div class="help-title">对标岗位并规划</div>
+          <div class="help-desc">
+            在「岗位分析」粘贴 JD 查看差距（已匹配 / 证据较弱 / 暂缺），再生成学习计划；
+            勾选能力后可在「能力证据」页生成简历并导出 PDF。
+          </div>
+        </div>
+      </div>
+      <div class="help-note">
+        隐私说明：只有在你手动触发 AI 功能时，系统才会把相关文本发送给大模型服务。
+        可在「设置」关闭 AI 授权，关闭后系统不再发送任何资料。AI 生成的内容均为草稿，请核对后使用。
+      </div>
+    </div>
+    <template #footer>
+      <el-button type="primary" @click="closeHelp">开始使用</el-button>
+    </template>
+  </el-dialog>
 
   <teleport to="body">
     <div ref="menuRef" v-if="menu.visible" class="ctx-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }">
@@ -181,7 +278,11 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { marked } from 'marked'
 import AbilitiesView from './AbilitiesView.vue'
+import AskView from './AskView.vue'
+import DashboardView from './DashboardView.vue'
 import GapAnalysisView from './GapAnalysisView.vue'
+import InterviewView from './InterviewView.vue'
+import SettingsView from './SettingsView.vue'
 import StudyPlanView from './StudyPlanView.vue'
 import {
   createDocument,
@@ -192,6 +293,7 @@ import {
   extractFolderAbilities,
   getDocument,
   listDocuments,
+  listDocumentsRecursive,
   listFolders,
   renameFolder as renameFolderApi,
   searchDocuments,
@@ -207,17 +309,37 @@ const documents = ref([])
 const currentDoc = ref(null)
 const docTitle = ref('')
 const docContent = ref('')
+const docDescription = ref('')
 const mode = ref('preview')
 const saving = ref(false)
 const folderInput = ref(null)
+const imageInput = ref(null)
 const contentRef = ref(null)
 const docListHeight = ref(280)
 const menu = ref({ visible: false, x: 0, y: 0, items: [], target: null })
 const menuRef = ref(null)
-const view = ref('materials')
+const view = ref('dashboard')
+const VIEW_NAMES = ['dashboard', 'materials', 'abilities', 'gap', 'plan', 'interview', 'ask', 'settings']
+
+function syncViewFromHash() {
+  const h = location.hash.replace(/^#\/?/, '')
+  if (VIEW_NAMES.includes(h)) {
+    view.value = h
+  }
+}
+
+watch(view, (v) => {
+  history.replaceState(null, '', '#/' + v)
+})
 const selectedDocIds = ref([])
 const extracting = ref(false)
 const searchKeyword = ref('')
+const helpVisible = ref(false)
+
+function closeHelp() {
+  localStorage.setItem('zhiji_onboarded', '1')
+  helpVisible.value = false
+}
 
 const tree = computed(() => buildTree(folders.value))
 const rendered = computed(() => marked.parse(docContent.value || ''))
@@ -251,7 +373,7 @@ async function loadFolders() {
 }
 
 async function loadDocuments(folderId) {
-  documents.value = await listDocuments(folderId)
+  documents.value = await listDocumentsRecursive(folderId)
 }
 
 function onFolderClick(data) {
@@ -265,6 +387,7 @@ async function openDoc(d) {
   currentDoc.value = full
   docTitle.value = full.title
   docContent.value = full.content
+  docDescription.value = full.description || ''
   mode.value = 'preview'
 }
 
@@ -347,6 +470,15 @@ async function extractSelected() {
 }
 
 async function extractFolder(folder) {
+  try {
+    await ElMessageBox.confirm(
+      `将全选「${folder.name}」及其所有子文件夹中的全部文档，并抽取能力证据。是否继续？`,
+      '全选并抽取能力',
+      { type: 'warning', confirmButtonText: '开始抽取', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
   extracting.value = true
   try {
     const result = await extractFolderAbilities(folder.id)
@@ -363,17 +495,91 @@ function pickFolder() {
   folderInput.value.click()
 }
 
-async function onFolderPicked(e) {
+function pickImage() {
+  imageInput.value.click()
+}
+
+async function onImagesPicked(e) {
   const files = Array.from(e.target.files || [])
   e.target.value = ''
-  const mdFiles = files.filter((f) => /\.(md|txt|markdown)$/i.test(f.name))
-  if (!mdFiles.length) {
-    ElMessage.warning('该文件夹里没有 .md 或 .txt 文件')
+  const imgs = files.filter((f) => /\.(jpg|jpeg|png|gif|bmp|webp)$/i.test(f.name))
+  if (!imgs.length) {
+    ElMessage.warning('请选择图片文件')
     return
   }
   const items = []
-  for (const f of mdFiles) {
-    const content = await f.text()
+  for (const f of imgs) {
+    const content = await readAsDataURL(f)
+    items.push({ path: '成果/' + f.name, content })
+  }
+  try {
+    const r = await uploadFolder('achievement', items)
+    ElMessage.success(`上传成功：新增 ${r.documents_created} 张图片`)
+    await loadFolders()
+    const root = folders.value.find((f) => f.name === '成果' && !f.parent_id)
+    if (root) {
+      currentFolder.value = root
+      await loadDocuments(root.id)
+    }
+  } catch (err) {
+    ElMessage.error(err.message)
+  }
+}
+
+async function saveDesc(d) {
+  try {
+    await updateDocument(d.id, { description: d.description || '' })
+    ElMessage.success('描述已保存')
+  } catch (err) {
+    ElMessage.error(err.message)
+  }
+}
+
+function readAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result)
+    reader.onerror = reject
+    reader.readAsDataURL(file)
+  })
+}
+
+async function onFolderPicked(e) {
+  const files = Array.from(e.target.files || [])
+  e.target.value = ''
+  const isImage = (name) => /\.(jpg|jpeg|png|gif|bmp|webp)$/i.test(name)
+  const isCode = (name) => /\.(cpp|cc|cxx|c|h|hpp|py|java|js|ts|go|rs|cs|php|html|css|sql|sh)$/i.test(name)
+  const isText = (name) => /\.(md|txt|markdown)$/i.test(name)
+
+  let allowed
+  if (kind.value === 'achievement') {
+    allowed = files.filter((f) => isImage(f.name))
+    if (!allowed.length) {
+      ElMessage.warning('成果区请上传图片（jpg/png 等）')
+      return
+    }
+  } else if (kind.value === 'project') {
+    allowed = files.filter((f) => isText(f.name) || isCode(f.name))
+    if (!allowed.length) {
+      ElMessage.warning('项目经历区请上传代码或文档文件')
+      return
+    }
+  } else {
+    allowed = files.filter((f) => isText(f.name))
+    if (!allowed.length) {
+      ElMessage.warning('笔记区请上传 .md 或 .txt 文件')
+      return
+    }
+  }
+
+  const tooBig = allowed.find((f) => f.size > 20 * 1024 * 1024)
+  if (tooBig) {
+    ElMessage.error(`文件过大：${tooBig.name}（单个文件上限 20 MB）`)
+    return
+  }
+  const items = []
+  for (const f of allowed) {
+    const content = isImage(f.name) ? await readAsDataURL(f) : await f.text()
     items.push({ path: f.webkitRelativePath || f.name, content })
   }
   try {
@@ -425,7 +631,11 @@ async function saveDoc() {
   if (!currentDoc.value) return
   saving.value = true
   try {
-    await updateDocument(currentDoc.value.id, { title: docTitle.value, content: docContent.value })
+    await updateDocument(currentDoc.value.id, {
+      title: docTitle.value,
+      content: docContent.value,
+      description: docDescription.value,
+    })
     ElMessage.success('已保存')
     await loadDocuments(currentFolder.value.id)
   } catch (err) {
@@ -508,7 +718,7 @@ function onFolderContextMenu(e, data) {
       { label: '重命名', action: 'renameFolder' },
       { label: '新建子文件夹', action: 'newSubFolder' },
       { label: '新建文档', action: 'newDocInFolder' },
-      { label: 'AI 抽取能力', action: 'extractFolder' },
+      { label: '全选并抽取能力', action: 'extractFolder' },
       { label: '删除文件夹', action: 'deleteFolder', danger: true },
     ],
     data,
@@ -559,16 +769,25 @@ function startResize(e) {
   document.addEventListener('mouseup', onUp)
 }
 
-watch(kind, () => {
+watch(kind, async () => {
   currentFolder.value = null
   currentDoc.value = null
   documents.value = []
-  loadFolders()
+  await loadFolders()
+  if (kind.value === 'achievement') {
+    const root = folders.value.find((f) => f.name === '成果' && !f.parent_id)
+    if (root) {
+      currentFolder.value = root
+      await loadDocuments(root.id)
+    }
+  }
 })
 
 onMounted(() => {
+  syncViewFromHash()
   loadFolders()
   document.addEventListener('click', closeMenu)
+  if (!localStorage.getItem('zhiji_onboarded')) helpVisible.value = true
 })
 </script>
 
@@ -619,6 +838,46 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.help-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.help-item {
+  display: flex;
+  gap: 12px;
+}
+.help-step {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #409eff;
+  color: #fff;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.help-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+}
+.help-desc {
+  font-size: 13px;
+  color: #606266;
+  line-height: 1.7;
+  margin-top: 4px;
+}
+.help-note {
+  font-size: 12.5px;
+  color: #909399;
+  line-height: 1.7;
+  background: #f7f8fa;
+  border-radius: 6px;
+  padding: 10px 12px;
 }
 </style>
 
@@ -686,6 +945,10 @@ body {
   gap: 10px;
   border-bottom: 1px solid #ebeef5;
 }
+.sidebar-tools :deep(.el-button) {
+  width: 100%;
+  margin-left: 0;
+}
 .tree-wrap {
   flex: 1;
   overflow-y: auto;
@@ -710,6 +973,64 @@ body {
   flex-direction: column;
   min-width: 0;
   padding: 16px;
+}
+.achievement-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.achievement-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid #ebeef5;
+}
+.achievement-grid {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 16px;
+  align-content: start;
+}
+.achievement-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+  padding: 10px;
+  background: #fff;
+}
+.achievement-img-wrap {
+  position: relative;
+  width: 100%;
+  height: 180px;
+}
+.achievement-img {
+  width: 100%;
+  height: 100%;
+}
+.achievement-img :deep(.el-image__inner) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.achievement-check {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+}
+.achievement-del {
+  align-self: flex-start;
 }
 
 .doc-list {
@@ -767,6 +1088,10 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.doc-subfolder {
+  font-size: 12px;
+  color: #909399;
 }
 
 .resizer {
@@ -827,6 +1152,35 @@ body {
   padding: 20px 28px;
   line-height: 1.7;
   color: #303133;
+}
+.image-viewer {
+  height: 100%;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+.image-content {
+  max-width: 100%;
+  max-height: 70%;
+  object-fit: contain;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+  background: #f7f8fa;
+}
+.image-desc {
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.image-desc-label {
+  flex-shrink: 0;
+  font-size: 13px;
+  color: #606266;
 }
 
 .welcome-panel {

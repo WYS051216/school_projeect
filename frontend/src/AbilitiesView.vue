@@ -25,6 +25,10 @@
         <el-button size="small" type="primary" :disabled="!selectedIds.length" @click="openGenerate">
           写进简历{{ selectedIds.length ? `（${selectedIds.length}）` : '' }}
         </el-button>
+        <el-button size="small" type="primary" plain :disabled="!selectedIds.length" @click="openFullResume">
+          完整简历{{ selectedIds.length ? `（${selectedIds.length}）` : '' }}
+        </el-button>
+        <el-button size="small" @click="addAbility">＋ 手动添加</el-button>
         <el-button size="small" @click="load">刷新</el-button>
       </div>
     </div>
@@ -56,7 +60,7 @@
       </div>
     </div>
 
-    <el-dialog v-model="editVisible" title="编辑能力证据" width="500px">
+    <el-dialog v-model="editVisible" :title="editForm.id ? '编辑能力证据' : '手动添加能力证据'" width="500px">
       <el-form label-width="60px" @submit.prevent>
         <el-form-item label="类型">
           <el-select v-model="editForm.kind" style="width: 100%">
@@ -109,6 +113,98 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="fullResumeVisible" title="生成完整简历" width="760px">
+      <el-form label-width="80px" @submit.prevent>
+        <el-row :gutter="12">
+          <el-col :span="12"><el-form-item label="姓名"><el-input v-model="fullResume.name" placeholder="你的姓名" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="电话"><el-input v-model="fullResume.phone" placeholder="手机号" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="邮箱"><el-input v-model="fullResume.email" placeholder="邮箱" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="籍贯"><el-input v-model="fullResume.native" placeholder="如 广东省深圳市" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="出生年月"><el-input v-model="fullResume.birth" placeholder="如 2004年3月" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="求职意向"><el-input v-model="fullResume.targetPosition" placeholder="如 C++ 后端开发工程师" clearable @keyup.enter.prevent="doGenerateFull" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="学校"><el-input v-model="fullResume.eduSchool" placeholder="毕业院校" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="专业"><el-input v-model="fullResume.eduMajor" placeholder="所学专业" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="就读时间"><el-input v-model="fullResume.eduTime" placeholder="如 2022.09-2026.06" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="GPA"><el-input v-model="fullResume.eduGpa" placeholder="如 3.6（专业前10%）" /></el-form-item></el-col>
+          <el-col :span="24"><el-form-item label="主修课程"><el-input v-model="fullResume.eduCourses" type="textarea" :rows="2" placeholder="如 数据结构、操作系统、计算机网络、数据库原理……" /></el-form-item></el-col>
+          <el-col :span="24">
+            <el-form-item label="照片">
+              <div class="photo-row">
+                <img v-if="fullResume.photo" :src="fullResume.photo" class="photo-preview" alt="照片" />
+                <div v-else class="photo-empty">未上传</div>
+                <el-button size="small" @click="pickPhoto">{{ fullResume.photo ? '更换' : '上传照片' }}</el-button>
+                <el-button v-if="fullResume.photo" size="small" @click="removePhoto">移除</el-button>
+                <input ref="photoInput" type="file" accept="image/*" style="display: none" @change="onPhotoChange" />
+              </div>
+            </el-form-item>
+          </el-col>
+        </el-row>
+      </el-form>
+      <div v-if="generatingFull" class="generate-loading">AI 正在生成简历内容，请稍候…</div>
+
+      <el-collapse v-if="fullResumeData" class="edit-collapse">
+        <el-collapse-item title="编辑生成内容（修改后预览和导出的 PDF 会同步更新）" name="edit">
+          <div class="edit-block">
+            <div class="edit-label">专业技能</div>
+            <div v-for="(s, i) in fullResumeData.skills" :key="'s' + i" class="edit-line">
+              <el-input v-model="fullResumeData.skills[i]" size="small" />
+              <el-button size="small" text type="danger" @click="fullResumeData.skills.splice(i, 1)">删</el-button>
+            </div>
+            <el-button size="small" @click="fullResumeData.skills.push('')">＋ 添加技能</el-button>
+          </div>
+
+          <div class="edit-block">
+            <div class="edit-label">项目经历</div>
+            <div v-for="(p, i) in fullResumeData.projects" :key="'p' + i" class="edit-project">
+              <div class="edit-line3">
+                <el-input v-model="p.time" size="small" placeholder="时间" />
+                <el-input v-model="p.name" size="small" placeholder="项目名称" />
+                <el-input v-model="p.role" size="small" placeholder="角色" />
+              </div>
+              <el-input
+                :model-value="(p.bullets || []).join('\n')"
+                type="textarea"
+                :rows="3"
+                size="small"
+                placeholder="每行一条要点"
+                @update:model-value="(v) => (p.bullets = splitLines(v))"
+              />
+              <el-button size="small" text type="danger" @click="fullResumeData.projects.splice(i, 1)">删除该项目</el-button>
+            </div>
+            <el-button size="small" @click="addProject">＋ 添加项目</el-button>
+          </div>
+
+          <div class="edit-block">
+            <div class="edit-label">荣誉与成果（每行一条）</div>
+            <el-input
+              :model-value="(fullResumeData.achievements || []).join('\n')"
+              type="textarea"
+              :rows="3"
+              size="small"
+              @update:model-value="(v) => (fullResumeData.achievements = splitLines(v))"
+            />
+          </div>
+
+          <div class="edit-block">
+            <div class="edit-label">自我评价</div>
+            <el-input v-model="fullResumeData.self_eval" type="textarea" :rows="3" size="small" />
+          </div>
+        </el-collapse-item>
+      </el-collapse>
+
+      <div v-if="resumePreviewHtml" class="resume-preview">
+        <iframe ref="resumeFrameRef" class="resume-frame" :srcdoc="resumePreviewHtml" title="简历预览"></iframe>
+      </div>
+      <template #footer>
+        <el-button @click="saveProfile">保存我的信息</el-button>
+        <el-button @click="fullResumeVisible = false">关闭</el-button>
+        <el-button v-if="resumePreviewHtml" type="success" @click="exportPdf">导出 PDF</el-button>
+        <el-button type="primary" :loading="generatingFull" @click="doGenerateFull">
+          {{ resumePreviewHtml ? '重新生成' : '生成完整简历' }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -116,12 +212,17 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { marked } from 'marked'
+import { buildResumeHtml } from './resumeTemplate'
 import {
   batchConfirmAbilities,
   batchDeleteAbilities,
+  createAbility,
   deleteAbility,
+  generateFullResume,
   generateResumeSkills,
+  getResumeProfile,
   listAbilities,
+  saveResumeProfile,
   updateAbility,
 } from './api'
 
@@ -135,6 +236,28 @@ const targetPosition = ref('')
 const resumeText = ref('')
 const generating = ref(false)
 const resumeHtml = computed(() => marked.parse(resumeText.value || '', { breaks: true }))
+const fullResumeVisible = ref(false)
+const fullResume = ref({
+  name: '', phone: '', email: '', native: '', birth: '', targetPosition: '',
+  eduTime: '', eduSchool: '', eduMajor: '', eduGpa: '', eduCourses: '', photo: '',
+})
+const photoInput = ref(null)
+const fullResumeData = ref(null)
+const generatingFull = ref(false)
+const resumeFrameRef = ref(null)
+const resumePreviewHtml = computed(() => {
+  if (!fullResumeData.value) return ''
+  const d = fullResume.value
+  return buildResumeHtml({
+    name: d.name, jobIntent: d.targetPosition, native: d.native, birth: d.birth,
+    phone: d.phone, email: d.email, school: d.eduSchool, photo: d.photo,
+    eduTime: d.eduTime, eduMajor: d.eduMajor, eduGpa: d.eduGpa, eduCourses: d.eduCourses,
+    skills: fullResumeData.value.skills,
+    projects: fullResumeData.value.projects,
+    achievements: fullResumeData.value.achievements,
+    selfEval: fullResumeData.value.self_eval,
+  })
+})
 
 const filtered = computed(() =>
   filter.value === 'all' ? abilities.value : abilities.value.filter((a) => a.kind === filter.value),
@@ -228,14 +351,27 @@ function edit(a) {
   editVisible.value = true
 }
 
+function addAbility() {
+  editForm.value = {
+    id: null,
+    kind: filter.value === 'all' ? 'project' : filter.value,
+    name: '',
+    description: '',
+    source: '',
+  }
+  editVisible.value = true
+}
+
 async function saveEdit() {
+  const f = editForm.value
+  if (!f.name.trim()) {
+    ElMessage.warning('请填写名称')
+    return
+  }
   try {
-    await updateAbility(editForm.value.id, {
-      kind: editForm.value.kind,
-      name: editForm.value.name,
-      description: editForm.value.description,
-      source: editForm.value.source,
-    })
+    const payload = { kind: f.kind, name: f.name, description: f.description, source: f.source }
+    if (f.id) await updateAbility(f.id, payload)
+    else await createAbility(payload)
     ElMessage.success('已保存')
     editVisible.value = false
     await load()
@@ -291,6 +427,98 @@ async function copyResume() {
     ElMessage.success('已复制到剪贴板')
   } catch {
     ElMessage.error('复制失败，请手动选中文本复制')
+  }
+}
+
+async function openFullResume() {
+  fullResumeData.value = null
+  fullResumeVisible.value = true
+  try {
+    const p = await getResumeProfile()
+    if (p) {
+      fullResume.value = {
+        name: p.name || '', phone: p.phone || '', email: p.email || '',
+        native: p.native || '', birth: p.birth || '', targetPosition: p.target_position || '',
+        eduTime: p.edu_time || '', eduSchool: p.edu_school || '', eduMajor: p.edu_major || '',
+        eduGpa: p.edu_gpa || '', eduCourses: p.edu_courses || '', photo: p.photo || '',
+      }
+    }
+  } catch {
+    // 静默失败，不打断用户
+  }
+}
+
+function pickPhoto() {
+  photoInput.value.click()
+}
+
+function onPhotoChange(e) {
+  const file = e.target.files && e.target.files[0]
+  e.target.value = ''
+  if (!file) return
+  if (!file.type.startsWith('image/')) {
+    ElMessage.warning('请选择图片文件')
+    return
+  }
+  const reader = new FileReader()
+  reader.onload = () => {
+    fullResume.value.photo = reader.result
+  }
+  reader.readAsDataURL(file)
+}
+
+function removePhoto() {
+  fullResume.value.photo = ''
+}
+
+async function doGenerateFull() {
+  if (!fullResume.value.targetPosition.trim()) {
+    ElMessage.warning('请先填写求职意向')
+    return
+  }
+  generatingFull.value = true
+  fullResumeData.value = null
+  try {
+    const res = await generateFullResume({
+      ability_ids: selectedIds.value,
+      target_position: fullResume.value.targetPosition.trim(),
+    })
+    fullResumeData.value = res
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    generatingFull.value = false
+  }
+}
+
+function splitLines(v) {
+  return (v || '').split('\n').map((x) => x.trim()).filter(Boolean)
+}
+
+function addProject() {
+  fullResumeData.value.projects.push({ time: '', name: '', role: '', bullets: [] })
+}
+
+function exportPdf() {
+  const frame = resumeFrameRef.value
+  if (frame && frame.contentWindow) {
+    frame.contentWindow.focus()
+    frame.contentWindow.print()
+  }
+}
+
+async function saveProfile() {
+  try {
+    const d = fullResume.value
+    await saveResumeProfile({
+      name: d.name, phone: d.phone, email: d.email, native: d.native, birth: d.birth,
+      target_position: d.targetPosition,
+      edu_time: d.eduTime, edu_school: d.eduSchool, edu_major: d.eduMajor,
+      edu_gpa: d.eduGpa, edu_courses: d.eduCourses, photo: d.photo,
+    })
+    ElMessage.success('个人信息已保存，下次打开自动填充')
+  } catch (e) {
+    ElMessage.error(e.message)
   }
 }
 
@@ -415,5 +643,72 @@ onMounted(load)
 .resume-actions {
   display: flex;
   gap: 10px;
+}
+.photo-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.photo-preview {
+  width: 64px;
+  height: 80px;
+  object-fit: cover;
+  border: 1px solid #e4e7ed;
+  border-radius: 4px;
+}
+.photo-empty {
+  width: 64px;
+  height: 80px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed #dcdfe6;
+  border-radius: 4px;
+  color: #c0c4cc;
+  font-size: 12px;
+}
+.edit-collapse {
+  margin-bottom: 10px;
+}
+.edit-block {
+  margin-bottom: 14px;
+}
+.edit-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 6px;
+}
+.edit-line {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.edit-line3 {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1fr;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.edit-project {
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  padding: 8px;
+  margin-bottom: 10px;
+}
+.resume-preview {
+  margin-top: 12px;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+  height: 520px;
+  overflow: hidden;
+  background: #f5f7fa;
+}
+.resume-frame {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
 }
 </style>

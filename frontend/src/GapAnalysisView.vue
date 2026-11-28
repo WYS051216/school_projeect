@@ -12,13 +12,18 @@
         :rows="6"
         resize="none"
         placeholder="例如：初级 C++ 后端开发工程师，要求熟练掌握 C++ 与 STL、熟悉 Linux 与网络编程、熟悉 MySQL/Redis……"
+        @input="invalidateResult"
       />
       <div class="jd-actions">
-        <el-button type="primary" :loading="analyzing" :disabled="!jdText.trim()" @click="analyze">
+        <el-button type="primary" :loading="analyzing" :disabled="!jdText.trim()" @click="analyze(false)">
           {{ analyzing ? '分析中…' : '开始分析' }}
         </el-button>
+        <el-button v-if="report" :loading="analyzing" @click="analyze(true)">重新分析</el-button>
         <el-button @click="loadExample">填入示例 JD</el-button>
         <el-button :disabled="!jdText" @click="clear">清空</el-button>
+        <el-button :loading="loadingHistory" @click="openHistory">
+          已保存分析{{ historyItems.length ? `（${historyItems.length}）` : '' }}
+        </el-button>
       </div>
     </section>
 
@@ -38,6 +43,9 @@
         <div class="gap-right">
           <div class="col-header">
             <span class="col-title">差距分析报告</span>
+            <el-tag v-if="analysisMeta" :type="analysisMeta.cached ? 'success' : 'info'" size="small">
+              {{ analysisMeta.cached ? '已复用保存结果' : '已保存新分析' }}
+            </el-tag>
             <span class="report-summary">{{ report.summary }}</span>
           </div>
 
@@ -88,10 +96,9 @@
             </el-button>
           </div>
         </div>
-      </section>
 
-      <!-- 学习计划展示区（Timeline） -->
-      <section v-if="plan" class="plan-panel">
+        <!-- 学习计划展示区（Timeline，右侧第三栏） -->
+        <section v-if="plan" class="plan-panel">
         <div class="plan-header">
           <span class="plan-title">专属学习计划</span>
           <span class="plan-sub">根据差距分析自动生成，可自行勾选完成、编辑或删除任务</span>
@@ -137,6 +144,7 @@
             {{ savingPlan ? '保存中…' : '保存至我的计划' }}
           </el-button>
         </div>
+        </section>
       </section>
     </template>
 
@@ -158,17 +166,42 @@
         <el-button type="primary" @click="saveTask">保存</el-button>
       </template>
     </el-dialog>
+
+    <el-drawer v-model="historyVisible" title="已保存的岗位分析" size="440px">
+      <div v-if="historyItems.length" class="analysis-history-list">
+        <button
+          v-for="item in historyItems"
+          :key="item.id"
+          class="analysis-history-item"
+          @click="openSavedAnalysis(item)"
+        >
+          <div class="history-item-top">
+            <span class="history-item-title">{{ item.target_position || '未命名岗位' }}</span>
+            <span class="history-item-date">{{ formatDate(item.created_at) }}</span>
+          </div>
+          <div class="history-item-jd">{{ item.jd_text }}</div>
+          <div class="history-item-meta">
+            使用 {{ item.ability_count }} 条能力证据 · 已匹配 {{ item.report?.matched?.length || 0 }} 项
+          </div>
+        </button>
+      </div>
+      <el-empty v-else description="还没有保存过岗位分析" />
+    </el-drawer>
   </div>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { saveTasks } from './api'
+import { analyzeGap, generateStudyPlan, listGapAnalyses, saveTasks } from './api'
 
 const jdText = ref('')
 const analyzing = ref(false)
 const report = ref(null)
+const analysisMeta = ref(null)
+const historyVisible = ref(false)
+const historyItems = ref([])
+const loadingHistory = ref(false)
 
 const plan = ref(null)
 const generatingPlan = ref(false)
@@ -191,130 +224,99 @@ const exampleJd = `岗位名称：初级 C++ 后端开发工程师
 6. 了解 Docker、Git 等常用开发工具；
 7. 了解分布式系统、微服务者优先。`
 
-// Mock：模拟大模型返回的逐项比对结果
-const mockReport = {
-  summary: '共识别 7 项岗位要求：已匹配 3 项、证据较弱 2 项、暂缺 2 项。',
-  matched: [
-    {
-      requirement: '熟练掌握 C++，熟悉 STL 与现代 C++ 特性',
-      evidence: 'C++ 现代特性（智能指针、右值引用、RAII 等）',
-      source: 'C++ 学习笔记.md',
-    },
-    {
-      requirement: '熟悉 Linux 开发环境，掌握进程/线程',
-      evidence: 'Linux 进程/线程生命周期与内存布局',
-      source: 'Linux 学习笔记.md',
-    },
-    {
-      requirement: '熟悉 MySQL、Redis 等数据库与缓存',
-      evidence: 'Redis 持久化、主从复制、哨兵高可用与集群',
-      source: 'Redis 学习笔记.md',
-    },
-  ],
-  weak: [
-    {
-      requirement: '熟悉 TCP/IP、Socket 网络编程',
-      evidence: '有网络协议相关的学习笔记',
-      gap: '缺少实际 Socket 项目或可核实的实践成果',
-    },
-    {
-      requirement: '熟悉常见数据结构与算法',
-      evidence: '有算法整理笔记',
-      gap: '缺少刷题记录或项目中的应用证明',
-    },
-  ],
-  missing: [
-    {
-      requirement: '了解 Docker、Git 等常用开发工具',
-      suggestion: '补充 Git / Docker 的使用记录或相关学习笔记',
-    },
-    {
-      requirement: '了解分布式系统、微服务',
-      suggestion: '学习分布式基础概念，补充一篇学习笔记或项目实践',
-    },
-  ],
-}
-
-/*
- * Mock 学习计划数据（模拟大模型返回的结构化 JSON）
- * 结构说明：
- *   stage  —— 阶段名称（如「第一阶段：核心短板速查」）
- *   tasks[] —— 该阶段的任务清单，每项含：
- *     title       —— 任务标题
- *     requirement —— 对应 JD 要求（标明补足的是哪条「证据较弱」或「暂缺」项）
- *     output      —— 预期产出（学习笔记 / Demo 代码等）
- *     done        —— 完成状态（前端 Checkbox 切换）
- */
-const mockPlan = [
-  {
-    stage: '第一阶段：核心短板速查',
-    tasks: [
-      {
-        id: 1,
-        title: 'Socket 网络编程实战',
-        requirement: '熟悉 TCP/IP、Socket 网络编程（证据较弱）',
-        output: '产出一个 C++ 简易 Echo 服务器的 Demo 代码',
-        done: false,
-      },
-      {
-        id: 2,
-        title: '数据结构与算法刷题',
-        requirement: '熟悉常见数据结构与算法（证据较弱）',
-        output: '完成 20 道经典题，产出一篇刷题笔记',
-        done: false,
-      },
-    ],
-  },
-  {
-    stage: '第二阶段：工程工具与基础补全',
-    tasks: [
-      {
-        id: 3,
-        title: 'Git 与 Docker 上手',
-        requirement: '了解 Docker、Git 等常用开发工具（暂缺）',
-        output: '产出一篇 Git / Docker 常用命令学习笔记',
-        done: false,
-      },
-      {
-        id: 4,
-        title: '分布式系统入门',
-        requirement: '了解分布式系统、微服务（暂缺）',
-        output: '产出一篇分布式基础概念学习笔记 + 阅读清单',
-        done: false,
-      },
-    ],
-  },
-]
-
 function loadExample() {
   jdText.value = exampleJd
+  invalidateResult()
 }
 
 function clear() {
   jdText.value = ''
-  report.value = null
-  plan.value = null
+  invalidateResult()
 }
 
-async function analyze() {
+function invalidateResult() {
+  report.value = null
+  plan.value = null
+  analysisMeta.value = null
+}
+
+async function analyze(forceRefresh = false) {
   if (!jdText.value.trim()) return
   analyzing.value = true
   report.value = null
   plan.value = null
-  // 模拟大模型分析耗时
-  await new Promise((r) => setTimeout(r, 1200))
-  report.value = mockReport
-  analyzing.value = false
+  analysisMeta.value = null
+  try {
+    const result = await analyzeGap(jdText.value, '', forceRefresh)
+    report.value = result
+    analysisMeta.value = {
+      analysis_id: result.analysis_id,
+      ability_count: result.ability_count,
+      analyzed_at: result.analyzed_at,
+      cached: result.cached,
+    }
+    await loadHistory()
+    ElMessage.success(
+      result.cached
+        ? `数据未变化，已复用 ${formatDate(result.analyzed_at)} 的分析结果`
+        : '分析完成并已保存',
+    )
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    analyzing.value = false
+  }
+}
+
+async function loadHistory() {
+  loadingHistory.value = true
+  try {
+    historyItems.value = await listGapAnalyses()
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    loadingHistory.value = false
+  }
+}
+
+async function openHistory() {
+  historyVisible.value = true
+  await loadHistory()
+}
+
+function openSavedAnalysis(item) {
+  jdText.value = item.jd_text
+  report.value = item.report
+  plan.value = null
+  analysisMeta.value = {
+    analysis_id: item.id,
+    ability_count: item.ability_count,
+    analyzed_at: item.created_at,
+    cached: true,
+  }
+  historyVisible.value = false
+}
+
+function formatDate(value) {
+  return value ? String(value).replace('T', ' ').slice(0, 16) : '—'
 }
 
 async function generatePlan() {
   generatingPlan.value = true
   plan.value = null
-  // 模拟大模型生成学习计划耗时
-  await new Promise((r) => setTimeout(r, 1000))
-  // 深拷贝，保证每次「重新生成」互不影响
-  plan.value = JSON.parse(JSON.stringify(mockPlan))
-  generatingPlan.value = false
+  try {
+    const res = await generateStudyPlan(report.value)
+    let id = 0
+    plan.value = (res.stages || []).map((s) => ({
+      stage: s.stage,
+      tasks: (s.tasks || []).map((t) => ({ ...t, id: ++id })),
+    }))
+    if (!plan.value.length) ElMessage.warning('未生成任务，请重试')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    generatingPlan.value = false
+  }
 }
 
 function editTask(si, ti) {
@@ -375,6 +377,8 @@ async function savePlan() {
     savingPlan.value = false
   }
 }
+
+onMounted(loadHistory)
 </script>
 
 <style scoped>
@@ -432,7 +436,7 @@ async function savePlan() {
   gap: 14px;
 }
 .gap-left {
-  flex: 0 0 320px;
+  flex: 0 0 260px;
   min-width: 0;
   background: #fff;
   border: 1px solid #e4e7ed;
@@ -555,6 +559,7 @@ async function savePlan() {
 /* 学习计划展示区 */
 .plan-panel {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   background: #fff;
   border: 1px solid #e4e7ed;
@@ -642,5 +647,50 @@ async function savePlan() {
   flex-shrink: 0;
   display: flex;
   gap: 8px;
+}
+
+.analysis-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.analysis-history-item {
+  width: 100%;
+  padding: 13px 14px;
+  text-align: left;
+  background: #fafafa;
+  border: 1px solid #e4e7ed;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.analysis-history-item:hover {
+  background: #f5f9ff;
+  border-color: #a0cfff;
+}
+.history-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.history-item-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+}
+.history-item-date,
+.history-item-meta {
+  font-size: 12px;
+  color: #909399;
+}
+.history-item-jd {
+  margin: 7px 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #606266;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 </style>
